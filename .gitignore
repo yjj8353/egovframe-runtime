@@ -81,3 +81,6 @@ application-dev.properties
 *.bak
 *.swp
 *~.nib
+
+# CodeQL 설정은 워크플로에서 mois-49.json으로 생성한다
+.github/codeql/.generated-config.yml
