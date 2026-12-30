@@ -21,7 +21,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 프로젝트의 pom.xml JDK 버전에 맞게 수정 (예: 11, 17, 21)
+      # 1. JDK 설정 (기본적으로 egovframework가 빌드 시 사용하는 JDK와 버전을 맞출 것)
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -29,14 +29,14 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      # [추가] 전자정부 표준프레임워크 원격 저장소(maven.egovframe.go.kr) 설정 생성
+      # 2. egovframework 의존성을 위한 전자정부 표준프레임워크 원격 저장소(maven.egovframe.go.kr) 설정 생성
       - name: Configure eGovFrame Maven Repository
         run: |
           mkdir -p ~/.m2
           cat << 'EOF' > ~/.m2/settings.xml
-          <settings xmlns="http://apache.org"
-                    xmlns:xsi="http://w3.org"
-                    xsi:schemaLocation="http://apache.org https://apache.org">
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+            xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
             <profiles>
               <profile>
                 <id>egovframe</id>
@@ -74,73 +74,25 @@ jobs:
           </settings>
           EOF
 
-      # 1. 행안부 49종 CWE 필터 파일 적용
+      # 3. 행안부 49종 CWE 필터 파일 적용
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
           languages: java-kotlin
           config-file: ./.github/codeql/codeql-config.yml
 
-      # 2. 멀티모듈 전체 빌드 (테스트 파일 스킵)
+      # 4. 멀티모듈 전체 빌드 (모듈 간 의존성 해결을 위해 package -DskipTests 권장)
       - name: Build Multi-Module Maven Project
         run: mvn clean package -Dmaven.test.skip=true
 
-      # 3. 분석 실행 및 SARIF 저장
+      # 5. 분석 실행 및 SARIF 저장
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:java-kotlin"
           output: ../results
 
-      # 4. Actions Summary에 CWE 포함 통계 리포트 출력
+      # 6. Actions Summary에 CWE 포함 통계 리포트 출력
       - name: Generate MOIS 49 Summary Report
         if: always()
-        run: |
-          SARIF_FILE=$(find ../results -name "*.sarif" | head -n 1)
-          echo "## 🛡️ 행안부 49종 기준 CodeQL 보안약점 통계" >> $GITHUB_STEP_SUMMARY
-          if [ -f "$SARIF_FILE" ]; then
-            python3 - << 'EOF' >> $GITHUB_STEP_SUMMARY
-          import json, glob
-          from collections import Counter
-
-          files = glob.glob("../results/*.sarif")
-          with open(files[0], encoding="utf-8") as f:
-              data = json.load(f)
-
-          runs = data.get("runs", [])
-          results = runs[0].get("results", []) if runs else []
-          rules = {r["id"]: r for r in runs[0].get("tool", {}).get("driver", {}).get("rules", [])} if runs else {}
-
-          print(f"- **총 탐지 건수 (행안부 49종 필터 적용)**: **{len(results)}건**\n")
-
-          if results:
-              sev_counter = Counter()
-              rule_counter = Counter()
-              for res in results:
-                  rule_id = res.get("ruleId", "unknown")
-                  rule_meta = rules.get(rule_id, {})
-                  props = rule_meta.get("properties", {})
-                  sev = props.get("problem.severity", res.get("level", "warning"))
-                  sev_counter[sev] += 1
-                  rule_counter[rule_id] += 1
-
-              print("### 1. 심각도별 요약")
-              print("| 심각도 | 건수 |")
-              print("| :--- | :---: |")
-              for k, v in sev_counter.most_common():
-                  print(f"| {k} | {v} |")
-
-              print("\n### 2. 탐지된 보안약점 상세 (CWE 매핑)")
-              print("| CWE | CodeQL Rule ID | 설명 | 탐지 건수 |")
-              print("| :--- | :--- | :--- | :---: |")
-              for rid, cnt in rule_counter.most_common():
-                  meta = rules.get(rid, {})
-                  desc = meta.get("shortDescription", {}).get("text", "-")
-                  tags = meta.get("properties", {}).get("tags", [])
-                  cwes = sorted([t.replace("external/cwe/", "").upper() for t in tags if t.startswith("external/cwe/")])
-                  cwe_str = ", ".join(cwes) if cwes else "-"
-                  print(f"| **{cwe_str}** | `{rid}` | {desc} | {cnt} |")
-          else:
-              print("✅ 행안부 49종 기준 탐지된 보안약점이 없습니다.")
-          EOF
-          fi
+        run: python3 .github/codeql/report.py ../results >> "$GITHUB_STEP_SUMMARY"
