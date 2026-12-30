@@ -81,9 +81,9 @@ jobs:
           languages: java-kotlin
           config-file: ./.github/codeql/codeql-config.yml
 
-      # 2. 멀티모듈 전체 빌드 (모듈 간 의존성 해결을 위해 package -DskipTests 권장)
+      # 2. 멀티모듈 전체 빌드 (테스트 파일 스킵)
       - name: Build Multi-Module Maven Project
-        run: mvn clean package -DskipTests
+        run: mvn clean package -Dmaven.test.skip=true
 
       # 3. 분석 실행 및 SARIF 저장
       - name: Perform CodeQL Analysis
