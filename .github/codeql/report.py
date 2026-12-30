@@ -25,6 +25,10 @@ def cwe_link(number):
     return f"[CWE-{number}](https://cwe.mitre.org/data/definitions/{number}.html)"
 
 
+def main_cwe(item):
+    return cwe_link(item["cwe"][0]) if item.get("cwe") else "-"
+
+
 def cwes_of(rule):
     tags = rule.get("properties", {}).get("tags", [])
     return {int(m[1]) for t in tags if (m := re.fullmatch(r"external/cwe/cwe-(\d+)", t))}
@@ -39,18 +43,30 @@ def severity_of(rule, result):
     return "치명적" if score >= 9 else "높음" if score >= 7 else "중간" if score >= 4 else "낮음"
 
 
+def all_cwes(item):
+    """행안부 지정 CWE(cwe)와 보조 CWE(sub_cwe)를 합친 목록."""
+    return item.get("cwe", []) + item.get("sub_cwe", [])
+
+
 def classify(rule_id, cwes, items):
-    """규칙을 49종 중 한 항목에 배정한다. 대표 CWE가 일치하는 항목을 우선한다."""
+    """규칙을 49종 중 한 항목에 배정한다.
+
+    우선순위: 명시한 규칙(rules) > 행안부 지정 CWE(cwe, 앞쪽일수록 우선) > 보조 CWE(sub_cwe).
+    """
     for item in items:
         if any(rule_id.startswith(prefix) for prefix in item.get("rules", [])):
             return item
-    matched = [i for i in items if cwes & set(i["cwe"])]
-    return min(
-        matched,
-        key=lambda i: (min(i["cwe"].index(c) for c in cwes if c in i["cwe"]),
-                       -len(cwes & set(i["cwe"])), i["no"]),
-        default=None,
-    )
+
+    def rank(i):
+        for tier, key in enumerate(("cwe", "sub_cwe")):
+            listed = i.get(key, [])
+            if cwes & set(listed):
+                return (tier, min(listed.index(c) for c in cwes if c in listed),
+                        -len(cwes & set(all_cwes(i))), i["no"])
+        return None
+
+    ranked = [(r, i) for i in items if (r := rank(i))]
+    return min(ranked, key=lambda x: x[0])[1] if ranked else None
 
 
 def load(target):
@@ -109,7 +125,7 @@ def report(items, rules, results):
         if not rule_id.startswith("java/android/"):
             for item in items:
                 explicit = any(rule_id.startswith(p) for p in item.get("rules", []))
-                checked[item["no"]] += bool(explicit or cwes_of(rule) & set(item["cwe"]))
+                checked[item["no"]] += bool(explicit or cwes_of(rule) & set(all_cwes(item)))
 
     def status(item):
         if found[item["no"]]:
@@ -137,10 +153,12 @@ def report(items, rules, results):
 
     out += ["", "### 2. 탐지된 보안약점", ""]
     if hit:
-        out += ["| 분류 | 보안약점 | CWE | 설명 | 건수 |", "|---|---|---|---|:---:|"]
+        out += ["| 분류 | 보안약점 | 탐지 CWE | 설명 | 건수 |", "|---|---|---|---|:---:|"]
         for i in hit:
             tagged = set().union(*(cwes_of(rules.get(r["ruleId"], {})) for r in found[i["no"]]))
-            links = ", ".join(cwe_link(c) for c in i["cwe"] if c in tagged) or cwe_link(i["cwe"][0])
+            links = ", ".join([*(cwe_link(c) for c in i.get("cwe", []) if c in tagged),
+                               *(f"{cwe_link(c)}(보조)" for c in i.get("sub_cwe", []) if c in tagged)]) \
+                or main_cwe(i)
             out.append(f"| {i['category']} | **{i['name']}** | {links} | {i['description']} | {len(found[i['no']])} |")
         out += ["", "### 3. 약점별 상세", ""]
         for i in hit:
@@ -154,7 +172,7 @@ def report(items, rules, results):
 
     out += [f"### {4 if hit else 3}. 49종 점검표", "", "<details>", "<summary>전체 항목 보기</summary>", "",
             "| 번호 | 분류 | 보안약점 | 대표 CWE | 점검 규칙 수 | 결과 |", "|:---:|---|---|---|:---:|---|",
-            *(f"| {i['no']} | {i['category']} | {i['name']} | {cwe_link(i['cwe'][0])} | {checked[i['no']]} | {status(i)} |"
+            *(f"| {i['no']} | {i['category']} | {i['name']} | {main_cwe(i)} | {checked[i['no']]} | {status(i)} |"
               for i in items), "", "</details>", ""]
     return "\n".join(out)
 

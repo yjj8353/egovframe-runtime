@@ -74,25 +74,32 @@ jobs:
           </settings>
           EOF
 
-      # 3. 행안부 49종 CWE 필터 파일 적용
+      # 3. mois-49.json의 cwe + sub_cwe로 CodeQL 필터 설정 생성
+      #    (CodeQL은 작업 공간 밖의 설정 파일을 받지 않으므로 저장소 안에 만든다)
+      - name: Build MOIS 49 CodeQL Config
+        run: |
+          python3 .github/codeql/build-config.py .github/codeql/.generated-config.yml
+          cat .github/codeql/.generated-config.yml
+
+      # 4. 행안부 49종 CWE 필터 파일 적용
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
           languages: java-kotlin
-          config-file: ./.github/codeql/codeql-config.yml
+          config-file: ./.github/codeql/.generated-config.yml
 
-      # 4. 멀티모듈 전체 빌드 (모듈 간 의존성 해결을 위해 package -DskipTests 권장)
+      # 5. 멀티모듈 전체 빌드 (모듈 간 의존성 해결을 위해 package -DskipTests 권장)
       - name: Build Multi-Module Maven Project
         run: mvn clean package -Dmaven.test.skip=true
 
-      # 5. 분석 실행 및 SARIF 저장
+      # 6. 분석 실행 및 SARIF 저장
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:java-kotlin"
           output: ../results
 
-      # 6. Actions Summary에 CWE 포함 통계 리포트 출력
+      # 7. Actions Summary에 CWE 포함 통계 리포트 출력
       - name: Generate MOIS 49 Summary Report
         if: always()
         run: python3 .github/codeql/report.py ../results >> "$GITHUB_STEP_SUMMARY"
