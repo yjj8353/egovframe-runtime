@@ -2,7 +2,8 @@ name: "MOIS 49 Security Weaknesses Filter"
 
 # 1. 기본 + 확장 보안 쿼리 스위트 로드
 queries:
-  - uses: security-extended
+  - uses: security-and-quality
+  - uses: security-experimental
 
 # 2. 행안부 49종 매핑 CWE만 포함하고 나머지 룰은 제외
 query-filters:
